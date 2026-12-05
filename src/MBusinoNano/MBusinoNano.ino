@@ -53,33 +53,8 @@ You should have received a copy of the GNU General Public License along with thi
 #define ETH_MODE_FORCED10M 2 // always forced 10M full duplex
 
 
-// Pins for an ESP32 C3 Supermini standard SPI
-#ifndef ETH_PHY_CS
-#define ETH_PHY_TYPE     ETH_PHY_W5500
-#define ETH_PHY_ADDR     0
-#define ETH_PHY_CS       7
-#define ETH_PHY_IRQ      2
-#define ETH_PHY_RST      3
-#define ETH_PHY_SPI_HOST SPI2_HOST
-#define ETH_PHY_SPI_SCK  4
-#define ETH_PHY_SPI_MISO 5
-#define ETH_PHY_SPI_MOSI 6
-#endif
+#include "boardConfig.h"
 
-/*
-// Pins for an ESP32 C3 Supermini V01 SPI
-#ifndef ETH_PHY_CS
-#define ETH_PHY_TYPE     ETH_PHY_W5500
-#define ETH_PHY_ADDR     1
-#define ETH_PHY_CS       7
-#define ETH_PHY_IRQ      2
-#define ETH_PHY_RST      3
-#define ETH_PHY_SPI_HOST SPI2_HOST
-#define ETH_PHY_SPI_SCK  8
-#define ETH_PHY_SPI_MISO 9
-#define ETH_PHY_SPI_MOSI 10
-#endif
-*/
 static bool eth_connected = false;
 
 NetworkClient ethClient;
@@ -89,7 +64,7 @@ WiFiClient wfClient;
 PubSubClient client;
 DNSServer dnsServer;
 AsyncWebServer server(80);
-MBusCom mbus(&MbusSerial,20,21);
+MBusCom mbus(&MbusSerial, mbusRxPin, mbusTxPin);
 
 struct settings {
   char ssid[65];
@@ -189,8 +164,8 @@ uint32_t minFreeHeap = 0;
 
 void heapCalc();
 
-// apply the Ethernet link mode, must be called before every ETH.begin()
-void setEthLinkMode(){
+// Apply the link mode before starting or restarting the W5500.
+void startEthernet(uint8_t spiFrequencyMHz){
   ETH.setAutoNegotiation(!ethForced10M);
   if(ethForced10M == true){
     ETH.setFullDuplex(true);
@@ -199,6 +174,8 @@ void setEthLinkMode(){
   ethLinkSeen = false;
   timerETHbegin = millis();
   Serial.printf("[ETH] %lu ms: link mode applied: %s\n", millis(), ethForced10M ? "forced 10M full duplex" : "auto negotiation");
+  ETH.begin(ETH_PHY_TYPE, ETH_PHY_ADDR, ETH_PHY_CS, ETH_PHY_IRQ, ETH_PHY_RST, ETH_PHY_SPI_HOST,
+            ETH_PHY_SPI_SCK, ETH_PHY_SPI_MISO, ETH_PHY_SPI_MOSI, spiFrequencyMHz);
 }
 
 // IP blink code on the LED: while the device has an IP (Ethernet or Wi-Fi) but MQTT is
@@ -209,14 +186,6 @@ void setEthLinkMode(){
 // 250 ms off; a zero shows as a flicker (6 times 50 ms on / 50 ms off, ~600 ms) instead
 // of a silent pause, so it stays clearly countable. A fixed pause of 750 ms separates
 // marker and digits.
-// The blink code only runs while MQTT is not connected; reconnect() in mqtt.h lights
-// the LED (LOW = lit, active-low) after a successful MQTT connect and switches it
-// off (HIGH) only after a failed connect attempt.
-// LED polarity: the built-in LED on the ESP32-C3 Nano is active-low (LOW = lit,
-// confirmed on hardware; mqtt.h also writes LOW after a successful MQTT connect), so
-// the blink code writes the pin only via IP_LED_ON/IP_LED_OFF and never a raw HIGH/LOW.
-const uint8_t IP_LED_ON = LOW;    // level that lights up the LED (active-low)
-const uint8_t IP_LED_OFF = HIGH;  // level that switches the LED off
 uint8_t ipBlinkState = 0;    // 0 = marker on, 1 = pause, 2 = blink on, 3 = blink off
 uint8_t ipBlinkSlot = 0;     // 0 = hundreds, 1 = tens, 2 = units of the last IP octet
 uint8_t ipBlinkBlinks = 0;   // blinks of the current slot still to run
@@ -279,18 +248,20 @@ void ipBlinkTick(uint8_t octet){
     }
     timerIpBlink = millis();
   }
-  digitalWrite(LED_BUILTIN, ipBlinkLedOn ? IP_LED_ON : IP_LED_OFF); // write on every pass, so a HIGH from a failed MQTT connect attempt cannot leave the LED stuck
+  setStatusLed(ipBlinkLedOn);
 }
 
 void ipBlinkStop(){
-  ipBlinkRunning = false; // no LED write here: on MQTT connect mqtt.h lights the LED itself (LOW = lit)
+  ipBlinkRunning = false; // no LED write here: on MQTT connect mqtt.h lights the LED itself
 }
 
 void setup() {
 
-  pinMode(LED_BUILTIN, OUTPUT); // active-low LED: HIGH = off at boot, mqtt.h lights it (LOW) once MQTT is connected
-  digitalWrite(LED_BUILTIN, HIGH);
+  initStatusLed();
   Serial.begin(115200);
+  Serial.printf("Board: %s; W5500 CS=%u IRQ=%u RST=%u SCK=%u MISO=%u MOSI=%u; UART1 RX=%u TX=%u\n",
+                boardName, ETH_PHY_CS, ETH_PHY_IRQ, ETH_PHY_RST, ETH_PHY_SPI_SCK,
+                ETH_PHY_SPI_MISO, ETH_PHY_SPI_MOSI, mbusRxPin, mbusTxPin);
   mbus.begin();
 
   //Serial.setDebugOutput(true);
@@ -370,8 +341,7 @@ void setup() {
   
   Network.onEvent(onEvent);
   delay(100);
-  setEthLinkMode();
-  ETH.begin(ETH_PHY_TYPE, ETH_PHY_ADDR, ETH_PHY_CS, ETH_PHY_IRQ, ETH_PHY_RST, ETH_PHY_SPI_HOST, ETH_PHY_SPI_SCK, ETH_PHY_SPI_MISO, ETH_PHY_SPI_MOSI);
+  startEthernet(ETH_PHY_SPI_FREQ_MHZ);
   delay(2000);
 
   byte tries = 0;
@@ -498,8 +468,7 @@ void loop() {
       delay(200);
       //SPI.end();
       delay(200);
-      setEthLinkMode();
-      ETH.begin(ETH_PHY_TYPE, ETH_PHY_ADDR, ETH_PHY_CS, ETH_PHY_IRQ, ETH_PHY_RST, ETH_PHY_SPI_HOST, ETH_PHY_SPI_SCK, ETH_PHY_SPI_MISO, ETH_PHY_SPI_MOSI,16);
+      startEthernet(16);
       ethModeRetry++;
     }
   }
@@ -604,19 +573,15 @@ void loop() {
 
   if(apMode == true){
     dnsServer.processNextRequest();
-    if((millis() - timerLedAPmode) > 500 && digitalRead(LED_BUILTIN)  == LOW){
-      digitalWrite(LED_BUILTIN,HIGH);
-      timerLedAPmode = millis();
-    }
-    if((millis() - timerLedAPmode) > 500 && digitalRead(LED_BUILTIN) == HIGH){
-      digitalWrite(LED_BUILTIN,LOW);
+    if(millis() - timerLedAPmode > 500){
+      setStatusLed(!statusLedOn);
       timerLedAPmode = millis();
     }
   }
 
   //--- LED: IP blink code while the device has an IP but MQTT is not connected --------
   // Runs only with a real IP (Ethernet or Wi-Fi) and no setup AP; the AP keeps its
-  // 500 ms blink above. On MQTT connect, reconnect() in mqtt.h lights the LED again (LOW = lit, steady on).
+  // 500 ms blink above. On MQTT connect, reconnect() in mqtt.h holds the LED steadily on.
   if(apMode == false && client.connected() == false && (gotIP == true || WiFi.status() == WL_CONNECTED)){
     ipBlinkTick((usedMQTTconection == 1) ? ETH.localIP()[3] : WiFi.localIP()[3]); // show the last octet of the IP of the active transport
   }

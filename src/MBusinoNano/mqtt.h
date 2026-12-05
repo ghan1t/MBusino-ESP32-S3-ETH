@@ -6,7 +6,7 @@ void reconnect() {
   if (client.connect(userData.mbusinoName,userData.mqttUser,userData.mqttPswrd,lwBuffer,1,true,"offline")) {
     // Once connected, publish an announcement...
     Serial.println("MQTT connected to server");
-    digitalWrite(LED_BUILTIN,LOW);
+    setStatusLed(true);
     conCounter++;
     if(conCounter == 1){
       client.publish(String(String(userData.mbusinoName) + "/start").c_str(), "Bin hochgefahren, WLAN und MQTT steht");
@@ -22,7 +22,7 @@ void reconnect() {
   }
   else{
     Serial.println("MQTT unable to connect server");
-    digitalWrite(LED_BUILTIN,HIGH);
+    setStatusLed(false);
   }
 }
 

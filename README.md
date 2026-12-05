@@ -52,6 +52,8 @@ Work only with the ESP S2 mini.
 
 ### MBusino Nano
 
+The single-meter Nano sketch also supports the [Waveshare ESP32-S3-ETH with a Zihatec MBMOD](tutorial/MBusinoNano_Waveshare/README.md). Follow the board-specific USB build and flashing instructions for this variant.
+
 A pure M-Bus --> MQTT gateway without extra sensor measuring but with Wifi **and** Ethernet connectivity.
 ESP32 C3 Supermini with W5500 Lite Ethernet Modul and Zihatec M-Bus Modul.
 
